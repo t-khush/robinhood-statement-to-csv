@@ -13,11 +13,13 @@ arithmetic internally consistent so the reconciliation checks remain useful.
 
 ## Development setup
 
-The converter supports Python 3.10 or newer and has no runtime dependencies.
+The converter supports Python 3.10 or newer. Its PDF workflow uses the
+pure-Python `pypdf` package declared in `pyproject.toml`.
 
 ```sh
 git clone YOUR_FORK_URL
 cd robinhood-statement-to-csv
+python3 -m pip install -e ".[dev]"
 python3 -m unittest discover -s tests -v
 ```
 
@@ -26,8 +28,8 @@ You can also install the checkout in an isolated environment:
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install .
-robinhood-statement-to-csv examples/sample_statement.txt --output /tmp/sample.csv
+python3 -m pip install ".[dev]"
+robinhood-statement-to-csv /path/to/statement.pdf
 ```
 
 ## Making parser changes

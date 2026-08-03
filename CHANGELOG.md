@@ -5,6 +5,21 @@ Notable changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-08-02
+
+### Added
+
+- Direct, local PDF input using `pypdf`.
+- Complete all-page text output before holdings parsing.
+- Configurable `--text-output` path and image-only PDF detection.
+
+### Changed
+
+- The parser now tolerates PDF-extractor whitespace and page breaks in addition
+  to text copied from the entire PDF.
+- PDF input is now the primary documented workflow; text files and standard
+  input remain supported fallbacks.
+
 ## [0.1.0] - 2026-08-02
 
 ### Added

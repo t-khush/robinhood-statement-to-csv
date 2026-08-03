@@ -16,6 +16,7 @@ report within seven days and coordinate disclosure after a fix is available.
 
 ## Data handling
 
-The utility is designed to run locally without network access. It reads copied
-statement text and writes a CSV at the path selected by the user. It does not
-retain another copy, transmit telemetry, or access Robinhood credentials.
+The utility is designed to run locally without network access. It reads a PDF
+or copied statement text, writes the full extracted text beside PDF input, and
+writes a CSV at the path selected by the user. It does not transmit telemetry,
+access Robinhood credentials, or send statement contents to another service.

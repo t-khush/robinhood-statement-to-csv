@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "robinhood-statement-to-csv"
-version = "0.1.0"
-description = "Convert copied Robinhood monthly-statement text into an Actual Budget-compatible holdings CSV"
+version = "0.2.0"
+description = "Extract Robinhood monthly-statement PDFs into text and Actual Budget-compatible holdings CSV"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Robinhood statement to CSV contributors" }]
 keywords = ["actual-budget", "brokerage", "csv", "portfolio", "robinhood"]
+dependencies = ["pypdf>=5,<7"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
@@ -25,6 +26,9 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Topic :: Office/Business :: Financial",
 ]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.12,<1"]
 
 [project.scripts]
 robinhood-statement-to-csv = "robinhood_statement_to_csv:cli"

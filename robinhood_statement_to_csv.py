@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Convert copied Robinhood monthly-statement text into a holdings CSV.
+"""Extract a Robinhood monthly-statement PDF and convert it to holdings CSV.
 
-This utility uses only the Python standard library. It does not read PDFs,
-contact Robinhood, or send statement contents over the network.
+PDF text extraction, validation, and CSV generation all run locally. The
+utility does not contact Robinhood or send statement contents over the network.
 """
 
 from __future__ import annotations
@@ -12,39 +12,48 @@ import csv
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from io import StringIO
 from pathlib import Path
 from typing import Literal
 
-
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MONEY_TOLERANCE = Decimal("0.011")
 STATEMENT_PERIOD_PATTERN = re.compile(
-    r"^(?P<start>\d{2}/\d{2}/\d{4}) to (?P<end>\d{2}/\d{2}/\d{4})$"
+    r"\b(?P<start>\d{2}/\d{2}/\d{4})\s+to\s+"
+    r"(?P<end>\d{2}/\d{2}/\d{4})\b"
 )
-HOLDINGS_HEADER_PREFIX = "Securities Held in Account Sym/Cusip"
 HOLDING_PATTERN = re.compile(
-    r"^Estimated Yield:\s*(?P<dividend_yield>[\d.]+)%\s+"
+    r"Estimated Yield:\s*(?P<dividend_yield>[\d.]+)%\s+"
     r"(?P<symbol>\S+)\s+"
     r"(?P<account_type>Cash|Margin)\s+"
     r"(?P<quantity>[\d,.()-]+)\s+"
     r"\$(?P<price>[\d,.()-]+)\s+"
     r"\$(?P<market_value>[\d,.()-]+)\s+"
     r"\$(?P<estimated_annual_dividend>[\d,.()-]+)\s+"
-    r"(?P<portfolio_percent>[\d.]+)%$"
+    r"(?P<portfolio_percent>[\d.]+)%"
 )
-TOTAL_SECURITIES_PATTERN = re.compile(r"^Total Securities \$([\d,.()-]+)")
-CASH_BALANCE_PATTERN = re.compile(r"^Brokerage Cash Balance \$([\d,.()-]+)")
+TOTAL_SECURITIES_PATTERN = re.compile(r"Total Securities\s+\$(?P<value>[\d,.()-]+)")
+CASH_BALANCE_PATTERN = re.compile(r"Brokerage Cash Balance\s+\$(?P<value>[\d,.()-]+)")
 PORTFOLIO_TOTAL_PATTERN = re.compile(
-    r"^Total Priced Portfolio \$([\d,.()-]+)"
+    r"Total Priced Portfolio\s+\$(?P<value>[\d,.()-]+)"
 )
-PAGE_PATTERN = re.compile(r"^Page \d+ of \d+$")
+HOLDINGS_HEADER_PATTERN = re.compile(
+    r"Securities Held in Account\s+Sym\s*/\s*Cusip\s+Acct Type\s+Qty\s+"
+    r"Price\s+Mkt Value\s+Est\. Dividend Yield\s+% of Total Portfolio",
+    re.IGNORECASE,
+)
+PAGE_DECORATION_PATTERN = re.compile(r"Page\s+\d+\s+of\s+\d+", re.IGNORECASE)
+PORTFOLIO_SUMMARY_PATTERN = re.compile(r"Portfolio Summary", re.IGNORECASE)
 
 
 class StatementParseError(ValueError):
     """Raised when statement text does not match the supported layout."""
+
+
+class PdfExtractionError(ValueError):
+    """Raised when readable text cannot be extracted from a PDF."""
 
 
 @dataclass(frozen=True)
@@ -84,8 +93,9 @@ def parse_decimal(value: str) -> Decimal:
 
 def to_iso_date(value: str) -> str:
     try:
-        return datetime.strptime(value, "%m/%d/%Y").date().isoformat()
-    except ValueError as error:
+        month, day, year = (int(part) for part in value.split("/"))
+        return date(year, month, day).isoformat()
+    except (TypeError, ValueError) as error:
         raise StatementParseError(f"Could not parse statement date: {value}") from error
 
 
@@ -97,78 +107,50 @@ def assert_close(
 ) -> None:
     if abs(actual - expected) > tolerance:
         raise StatementParseError(
-            f"{label} did not reconcile: parsed {actual:.2f}, "
-            f"statement {expected:.2f}"
+            f"{label} did not reconcile: parsed {actual:.2f}, statement {expected:.2f}"
         )
 
 
 def parse_robinhood_statement_text(
     statement_text: str,
 ) -> ParsedRobinhoodStatement:
-    """Parse the English/US Robinhood monthly-statement holdings layout."""
-    lines = [line.strip() for line in statement_text.splitlines()]
-    period_match = next(
-        (
-            match
-            for line in lines
-            if line
-            if (match := STATEMENT_PERIOD_PATTERN.fullmatch(line)) is not None
-        ),
-        None,
-    )
+    """Parse copied or PDF-extracted English/US Robinhood statement text."""
+    normalized = re.sub(
+        r"\s+",
+        " ",
+        statement_text.replace("\u00a0", " ").replace("\u2212", "-"),
+    ).strip()
+    if not normalized:
+        raise StatementParseError(
+            "The PDF or text input did not contain readable text."
+        )
+
+    period_match = STATEMENT_PERIOD_PATTERN.search(normalized)
     if period_match is None:
         raise StatementParseError("Could not find the Robinhood statement period.")
 
     as_of_date = to_iso_date(period_match.group("end"))
+    section_start = normalized.find("Securities Held in Account")
+    if section_start < 0:
+        raise StatementParseError("Could not find the Robinhood portfolio summary.")
+
+    after_section_start = normalized[section_start:]
+    securities_total_match = TOTAL_SECURITIES_PATTERN.search(after_section_start)
+    if securities_total_match is None:
+        raise StatementParseError(
+            "Could not find Total Securities in the Robinhood portfolio summary."
+        )
+
+    holdings_section = after_section_start[: securities_total_match.start()]
     positions: list[RobinhoodPosition] = []
-    unmatched_holding_lines: list[str] = []
-    pending_description: list[str] = []
-    is_in_holdings_section = False
-    securities_total: Decimal | None = None
-    cash_balance: Decimal | None = None
-    portfolio_total: Decimal | None = None
+    description_start = 0
 
-    for line in lines:
-        if line.startswith(HOLDINGS_HEADER_PREFIX):
-            is_in_holdings_section = True
-            pending_description = []
-            continue
-
-        if is_in_holdings_section and line.startswith("Total Securities "):
-            total_match = TOTAL_SECURITIES_PATTERN.match(line)
-            if total_match is None:
-                raise StatementParseError("Could not parse Total Securities.")
-            securities_total = parse_decimal(total_match.group(1))
-            is_in_holdings_section = False
-            pending_description = []
-            continue
-
-        cash_match = CASH_BALANCE_PATTERN.match(line)
-        if cash_match:
-            cash_balance = parse_decimal(cash_match.group(1))
-            continue
-
-        portfolio_match = PORTFOLIO_TOTAL_PATTERN.match(line)
-        if portfolio_match:
-            portfolio_total = parse_decimal(portfolio_match.group(1))
-            continue
-
-        if not is_in_holdings_section or not line:
-            continue
-
-        if PAGE_PATTERN.fullmatch(line) or line == "Portfolio Summary":
-            pending_description = []
-            continue
-
-        holding_match = HOLDING_PATTERN.fullmatch(line)
-        if holding_match is None:
-            if line.startswith("Estimated Yield:"):
-                unmatched_holding_lines.append(line)
-            else:
-                pending_description.append(line)
-            continue
-
-        description = " ".join(pending_description).strip()
+    for holding_match in HOLDING_PATTERN.finditer(holdings_section):
+        description = holdings_section[description_start : holding_match.start()]
+        description = HOLDINGS_HEADER_PATTERN.sub(" ", description)
+        description = PAGE_DECORATION_PATTERN.sub(" ", description)
+        description = PORTFOLIO_SUMMARY_PATTERN.sub(" ", description)
+        description = re.sub(r"\s+", " ", description).strip()
         if not description:
             raise StatementParseError(
                 "Could not find a description for holding "
@@ -189,9 +171,7 @@ def parse_robinhood_statement_text(
             estimated_annual_dividend=parse_decimal(
                 holding_match.group("estimated_annual_dividend")
             ),
-            dividend_yield=(
-                parse_decimal(holding_match.group("dividend_yield")) / 100
-            ),
+            dividend_yield=(parse_decimal(holding_match.group("dividend_yield")) / 100),
             portfolio_percent=(
                 parse_decimal(holding_match.group("portfolio_percent")) / 100
             ),
@@ -202,19 +182,28 @@ def parse_robinhood_statement_text(
             f"{position.symbol} market value",
         )
         positions.append(position)
-        pending_description = []
+        description_start = holding_match.end()
 
-    if unmatched_holding_lines:
-        raise StatementParseError(
-            f"{len(unmatched_holding_lines)} holding row(s) did not match the "
-            "supported Robinhood format."
-        )
+    estimated_yield_count = holdings_section.count("Estimated Yield:")
     if not positions:
         raise StatementParseError(
-            "No holdings were found in the Robinhood statement text."
+            "No holdings were found in the Robinhood portfolio summary."
         )
-    if securities_total is None or cash_balance is None or portfolio_total is None:
+    if estimated_yield_count != len(positions):
+        raise StatementParseError(
+            f"{estimated_yield_count - len(positions)} holding row(s) did not match the "
+            "supported Robinhood format."
+        )
+
+    totals_text = after_section_start[securities_total_match.start() :]
+    cash_match = CASH_BALANCE_PATTERN.search(totals_text)
+    portfolio_match = PORTFOLIO_TOTAL_PATTERN.search(totals_text)
+    if cash_match is None or portfolio_match is None:
         raise StatementParseError("Could not find all Robinhood portfolio totals.")
+
+    securities_total = parse_decimal(securities_total_match.group("value"))
+    cash_balance = parse_decimal(cash_match.group("value"))
+    portfolio_total = parse_decimal(portfolio_match.group("value"))
 
     parsed_securities_total = sum(
         (position.market_value for position in positions), Decimal(0)
@@ -304,6 +293,61 @@ def robinhood_statement_to_csv(
     return output.getvalue()
 
 
+def is_pdf_path(input_path: Path) -> bool:
+    """Detect PDF input by extension or file signature."""
+    if input_path.suffix.lower() == ".pdf":
+        return True
+    try:
+        with input_path.open("rb") as stream:
+            return stream.read(5) == b"%PDF-"
+    except OSError:
+        return False
+
+
+def extract_pdf_text(input_path: Path) -> tuple[str, int]:
+    """Extract text from every PDF page in reading order, entirely locally."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as error:
+        raise PdfExtractionError(
+            "PDF input requires pypdf. Install this project with "
+            "'python3 -m pip install .' and try again."
+        ) from error
+
+    try:
+        reader = PdfReader(input_path)
+        if reader.is_encrypted and reader.decrypt("") == 0:
+            raise PdfExtractionError(
+                "The PDF is password-protected. Save an unlocked copy and try again."
+            )
+
+        pages: list[str] = []
+        for page in reader.pages:
+            if "/Contents" not in page:
+                page_text = ""
+            else:
+                try:
+                    page_text = page.extract_text(extraction_mode="layout")
+                except TypeError:
+                    # Compatibility fallback for older pypdf releases.
+                    page_text = page.extract_text()
+            pages.append((page_text or "").rstrip())
+    except PdfExtractionError:
+        raise
+    except Exception as error:
+        raise PdfExtractionError(
+            f"Could not extract text from PDF {input_path}: {error}"
+        ) from error
+
+    extracted_text = "\n\f\n".join(pages).strip()
+    if len(re.sub(r"\s+", "", extracted_text)) < 20:
+        raise PdfExtractionError(
+            "The PDF did not contain enough selectable text. It may be an "
+            "image-only scan that needs local OCR first."
+        )
+    return extracted_text + "\n", len(pages)
+
+
 def default_output_path(input_path: str, as_of_date: str) -> Path:
     filename = f"robinhood-holdings-{as_of_date}.csv"
     if input_path != "-":
@@ -311,11 +355,15 @@ def default_output_path(input_path: str, as_of_date: str) -> Path:
     return Path.cwd() / filename
 
 
+def default_text_output_path(input_path: Path) -> Path:
+    return input_path.with_name(f"{input_path.stem}-extracted.txt")
+
+
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Convert copied Robinhood monthly-statement text into an "
-            "Actual Budget-compatible holdings CSV."
+            "Extract a Robinhood monthly-statement PDF and convert its "
+            "portfolio summary into an Actual Budget-compatible holdings CSV."
         )
     )
     parser.add_argument("--version", action="version", version=VERSION)
@@ -323,12 +371,22 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "input",
         nargs="?",
         default="-",
-        help="Text file to parse, or - to read copied text from standard input.",
+        help=(
+            "PDF or previously extracted text file to parse. Use - to read "
+            "copied text from standard input."
+        ),
     )
     parser.add_argument(
         "-o",
         "--output",
         help="CSV output path. Use - to write CSV to standard output.",
+    )
+    parser.add_argument(
+        "--text-output",
+        help=(
+            "Path for complete PDF-extracted text. Defaults to "
+            "<pdf-name>-extracted.txt. Use - to write it to standard output."
+        ),
     )
     parser.add_argument(
         "--exclude-cash",
@@ -341,9 +399,44 @@ def build_argument_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     arguments = build_argument_parser().parse_args(argv)
     if arguments.input == "-":
+        if arguments.text_output:
+            raise StatementParseError(
+                "--text-output can only be used when the input is a PDF."
+            )
         statement_text = sys.stdin.read()
     else:
-        statement_text = Path(arguments.input).read_text(encoding="utf-8-sig")
+        input_path = Path(arguments.input)
+        if is_pdf_path(input_path):
+            statement_text, page_count = extract_pdf_text(input_path)
+            text_output = arguments.text_output or str(
+                default_text_output_path(input_path)
+            )
+            if text_output == "-":
+                if arguments.output == "-":
+                    raise StatementParseError(
+                        "--text-output - and --output - cannot both use standard output."
+                    )
+                sys.stdout.write(statement_text)
+            else:
+                text_output_path = Path(text_output)
+                if text_output_path.resolve() == input_path.resolve():
+                    raise StatementParseError(
+                        "The extracted text path cannot overwrite the input PDF."
+                    )
+                text_output_path.parent.mkdir(parents=True, exist_ok=True)
+                text_output_path.write_text(
+                    statement_text, encoding="utf-8", newline=""
+                )
+                print(
+                    f"Extracted {page_count} PDF page(s) to {text_output_path}",
+                    file=sys.stderr,
+                )
+        else:
+            if arguments.text_output:
+                raise StatementParseError(
+                    "--text-output can only be used when the input is a PDF."
+                )
+            statement_text = input_path.read_text(encoding="utf-8-sig")
 
     statement = parse_robinhood_statement_text(statement_text)
     csv_text = robinhood_statement_to_csv(
@@ -365,9 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Securities: {len(statement.positions)}", file=sys.stderr)
     if not arguments.exclude_cash:
         print("Included brokerage cash as CASH-USD", file=sys.stderr)
-    print(
-        "All position values and statement totals reconciled.", file=sys.stderr
-    )
+    print("All position values and statement totals reconciled.", file=sys.stderr)
     return 0
 
 
@@ -375,7 +466,7 @@ def cli() -> int:
     """Console entry point with concise, user-facing errors."""
     try:
         return main()
-    except (OSError, StatementParseError) as error:
+    except (OSError, PdfExtractionError, StatementParseError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

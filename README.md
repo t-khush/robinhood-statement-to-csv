@@ -1,67 +1,97 @@
-# Robinhood statement text to CSV
+# Robinhood statement PDF to CSV
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A small, privacy-first utility that converts text copied from a Robinhood
-monthly brokerage statement into an Actual Budget-compatible holdings CSV.
+A privacy-first utility that takes a Robinhood monthly-statement PDF, extracts
+all pages into a local text file, and converts the portfolio summary into an
+Actual Budget-compatible holdings CSV.
 
-The converter runs locally, has no runtime dependencies, makes no network
-requests, and does not use AI. It validates the parsed positions against the
-statement totals before writing anything.
+Everything runs locally. The utility makes no network requests, uses no AI,
+and validates the parsed positions against the statement totals before writing
+the CSV.
 
 > [!IMPORTANT]
 > This is an early, strict parser for one known Robinhood monthly-statement
-> layout. Always review the generated CSV before importing it.
+> layout. Always review the extracted text and generated CSV before importing.
 
 ## Quick start
 
 Requirements:
 
 - Python 3.10 or newer
-- A Robinhood monthly statement whose PDF text can be selected and copied
+- A text-based Robinhood monthly-statement PDF
 
-Save the copied text as `statement.txt`, then run:
+From this repository, create an environment and install the command:
 
 ```sh
-python3 robinhood_statement_to_csv.py statement.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -e .
 ```
 
-The output is written beside the input as
-`robinhood-holdings-YYYY-MM-DD.csv`. Choose another path with:
+Then pass the PDF directly to it:
 
 ```sh
-python3 robinhood_statement_to_csv.py statement.txt --output holdings.csv
+robinhood-statement-to-csv "/path/to/Robinhood statement.pdf"
 ```
 
-On macOS, convert text currently on the clipboard without saving it first:
+For `Robinhood statement.pdf`, the command creates both files beside the PDF:
+
+- `Robinhood statement-extracted.txt` - text extracted from every PDF page
+- `robinhood-holdings-YYYY-MM-DD.csv` - normalized holdings for Actual Budget
+
+The text file is written before parsing. If Robinhood changes the statement
+format and CSV generation fails, the complete local extraction remains
+available for troubleshooting.
+
+Choose explicit output paths with:
 
 ```sh
-pbpaste | python3 robinhood_statement_to_csv.py - --output holdings.csv
+robinhood-statement-to-csv statement.pdf \
+  --text-output statement.txt \
+  --output holdings.csv
 ```
 
 By default, brokerage cash is included as a synthetic `CASH-USD` position so
 the CSV reconciles to the total priced portfolio. Omit it with:
 
 ```sh
-python3 robinhood_statement_to_csv.py statement.txt --exclude-cash
+robinhood-statement-to-csv statement.pdf --exclude-cash
 ```
 
-## Installation as a command
+## Running the Python file directly
 
-The single Python file works without installation. To make the
-`robinhood-statement-to-csv` command available in your current Python
-environment, install the checkout:
+PDF extraction needs the pure-Python `pypdf` dependency:
 
 ```sh
-python3 -m pip install .
+python3 -m pip install "pypdf>=5,<7"
+python3 robinhood_statement_to_csv.py statement.pdf
+```
+
+Installing the project as shown in Quick start installs this dependency
+automatically.
+
+## Existing copied-text workflow
+
+Text copied with Cmd+C from the entire PDF is still supported. This is useful
+as a fallback if a particular PDF's internal text ordering differs from its
+visual order:
+
+```sh
 robinhood-statement-to-csv statement.txt --output holdings.csv
 ```
 
-## Try the sanitized example
+On macOS, text currently on the clipboard can be piped directly:
 
 ```sh
-python3 robinhood_statement_to_csv.py examples/sample_statement.txt \
+pbpaste | robinhood-statement-to-csv - --output holdings.csv
+```
+
+## Try the sanitized text example
+
+```sh
+robinhood-statement-to-csv examples/sample_statement.txt \
   --output /tmp/sample-holdings.csv
 ```
 
@@ -70,29 +100,29 @@ No real account or portfolio information is included in the example or tests.
 ## Import into Actual Budget
 
 1. Open **Investments** and select an off-budget brokerage account.
-2. Use the statement end date printed by the converter.
-3. Upload the generated CSV.
-4. Review the detected mappings and import preview.
+2. Upload `robinhood-holdings-YYYY-MM-DD.csv`.
+3. Review the automatically detected mappings and import preview.
 
-The generated headers match the investment importer directly. See
-[the output schema](docs/output-schema.md) for field definitions.
+The generated CSV includes the statement end date and headers expected by the
+investment importer. See [the output schema](docs/output-schema.md) for field
+definitions.
 
-## Safety checks
+## What the command does
 
-The converter refuses to write a CSV unless:
+1. Reads every page from the supplied PDF with `pypdf`.
+2. Writes the complete extraction to `<pdf-name>-extracted.txt`.
+3. Finds the Robinhood portfolio-summary section in that text.
+4. Parses each security and brokerage cash.
+5. Reconciles quantity times price, `Total Securities`, and
+   `Total Priced Portfolio`.
+6. Writes the Actual-compatible CSV only after every check passes.
 
-- It finds the statement period and portfolio-summary section.
-- Every holding matches the supported row structure.
-- Every quantity multiplied by price matches the displayed market value.
-- Parsed holdings reconcile to `Total Securities`.
-- Securities plus brokerage cash reconcile to `Total Priced Portfolio`.
-
-This fail-closed behavior is intentional: an unfamiliar format should produce
-an actionable error instead of a plausible-looking but incorrect portfolio.
+An unfamiliar layout therefore produces an actionable error instead of a
+plausible-looking but incorrect portfolio.
 
 ## Supported format and limitations
 
-Version 0.1 targets the English, US-dollar Robinhood monthly-statement layout
+Version 0.2 targets the English, US-dollar Robinhood monthly-statement layout
 containing these labels:
 
 - `Securities Held in Account`
@@ -102,32 +132,30 @@ containing these labels:
 - `Total Priced Portfolio`
 
 It supports repeated page headers, multiline security descriptions,
-fractional shares, comma-separated numbers, and parenthesized negative values.
+fractional shares, comma-separated numbers, PDF page breaks, and parenthesized
+negative values.
 
-The portfolio summary does not provide average purchase price or cost basis,
-so `Cost Basis` is intentionally blank. The utility parses copied text; it
-does not extract text directly from PDFs or download statements from Robinhood.
+The PDF must contain selectable text. An image-only scan cannot be parsed until
+it has been processed with local OCR. The portfolio summary does not provide
+average purchase price or cost basis, so `Cost Basis` is intentionally blank.
 
 ## Privacy
 
 Statements can contain names, addresses, account numbers, and complete
-portfolio information. Never commit real statement text or generated CSVs.
-The provided `.gitignore` excludes common local inputs and all CSV files.
+portfolio information. PDF extraction and parsing happen only on your machine.
+No statement data is uploaded or sent over the network.
 
-When reporting a parsing problem, replace every personal value and real
-position with internally consistent fake data. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Never commit a real PDF, extracted text, or generated CSV. The provided
+`.gitignore` excludes those common private artifacts. When reporting a parsing
+problem, replace every personal value and real position with internally
+consistent fake data. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development
 
-Run the test suite:
+Install the checkout and run the complete test suite:
 
 ```sh
-python3 -m unittest discover -s tests -v
-```
-
-Or use the convenience target:
-
-```sh
+python3 -m pip install -e ".[dev]"
 make check
 ```
 
