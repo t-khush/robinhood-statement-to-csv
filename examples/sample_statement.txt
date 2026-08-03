@@ -1,0 +1,11 @@
+01/01/2026 to 01/31/2026
+Page 2 of 2
+Portfolio Summary
+Securities Held in Account Sym/Cusip Acct Type Qty Price Mkt Value Est. Dividend Yield % of Total Portfolio
+Example Corporation
+Estimated Yield: 0.50% EXMP Margin 10 $20.00000 $200.00 $1.00 80.00%
+Sample Fund
+Estimated Yield: 2.00% SAMP Cash 2 $10.00000 $20.00 $0.40 8.00%
+Total Securities $220.00 $1.40 88.00%
+Brokerage Cash Balance $30.00 12.00%
+Total Priced Portfolio $250.00

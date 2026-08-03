@@ -1,0 +1,46 @@
+name: Parser bug
+description: Report a failure using sanitized, synthetic statement text.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never attach a real brokerage statement or portfolio CSV. Replace every
+        personal and financial value with internally consistent fake data.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Include the error message and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: sanitized_sample
+    attributes:
+      label: Minimal sanitized statement text
+      render: text
+      description: Provide only the smallest synthetic sample that reproduces the issue.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Converter version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.2"
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: I removed all real identity, account, balance, and position information.
+          required: true

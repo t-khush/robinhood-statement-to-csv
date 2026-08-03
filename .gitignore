@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.csv
+statement.txt
+scrap.txt
+.DS_Store
+.venv/
+build/
+dist/
+*.egg-info/
