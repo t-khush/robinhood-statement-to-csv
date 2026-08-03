@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "robinhood-statement-to-csv"
-version = "0.2.0"
+version = "0.2.1"
 description = "Extract Robinhood monthly-statement PDFs into text and Actual Budget-compatible holdings CSV"
 readme = "README.md"
 requires-python = ">=3.10"

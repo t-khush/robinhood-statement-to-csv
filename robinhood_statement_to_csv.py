@@ -18,7 +18,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Literal
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MONEY_TOLERANCE = Decimal("0.011")
 STATEMENT_PERIOD_PATTERN = re.compile(
     r"\b(?P<start>\d{2}/\d{2}/\d{4})\s+to\s+"
@@ -326,11 +326,11 @@ def extract_pdf_text(input_path: Path) -> tuple[str, int]:
             if "/Contents" not in page:
                 page_text = ""
             else:
-                try:
-                    page_text = page.extract_text(extraction_mode="layout")
-                except TypeError:
-                    # Compatibility fallback for older pypdf releases.
-                    page_text = page.extract_text()
+                # Robinhood's selectable text and Cmd+C output follow the PDF
+                # content stream. Layout mode visually sorts columns and can
+                # move the ticker/quantity before the row's Estimated Yield,
+                # making otherwise valid portfolio-summary rows unparseable.
+                page_text = page.extract_text()
             pages.append((page_text or "").rstrip())
     except PdfExtractionError:
         raise

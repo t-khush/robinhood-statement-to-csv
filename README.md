@@ -109,7 +109,8 @@ definitions.
 
 ## What the command does
 
-1. Reads every page from the supplied PDF with `pypdf`.
+1. Reads every page from the supplied PDF with `pypdf`, preserving the PDF's
+   content-stream order (the same order used by Cmd+C).
 2. Writes the complete extraction to `<pdf-name>-extracted.txt`.
 3. Finds the Robinhood portfolio-summary section in that text.
 4. Parses each security and brokerage cash.
